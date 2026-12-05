@@ -1,0 +1,23 @@
+{
+  "name": "@realx94/google-flow-assets",
+  "version": "0.1.0",
+  "description": "Tạo game asset (sprite, icon, background, UI, spritesheet, animation) bằng Google Flow qua browser profile đã đăng nhập sẵn.",
+  "keywords": [
+    "ohmygame-plugin"
+  ],
+  "files": [
+    ".ohmygame-plugin",
+    "assets",
+    "native",
+    "panel",
+    "skills",
+    "tools"
+  ],
+  "scripts": {
+    "check": "ohmygame-plugin check",
+    "pack": "ohmygame-plugin pack"
+  },
+  "devDependencies": {
+    "@ohmygame/plugin-cli": "^2.39.0"
+  }
+}

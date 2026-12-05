@@ -1,0 +1,96 @@
+{
+  "type": "object",
+  "required": ["prompt"],
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Mô tả asset cần tạo."
+    },
+    "assetType": {
+      "type": "string",
+      "enum": [
+        "sprite",
+        "item",
+        "environment",
+        "tileset",
+        "ui",
+        "spritesheet",
+        "animation",
+        "custom"
+      ],
+      "description": "Loại game asset: sprite (nhân vật), item (vật phẩm/icon), environment (nền/cảnh), tileset, ui, spritesheet (bộ frame animation dạng ảnh), animation (video/animated clip), hoặc custom (giữ nguyên prompt)."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["auto", "image", "video"],
+      "description": "Chế độ trên Google Flow (auto sẽ chọn video cho animation và image cho các loại còn lại)."
+    },
+    "aspectRatio": {
+      "type": "string",
+      "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"],
+      "description": "Tỉ lệ khung hình."
+    },
+    "outputs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "Số lượng kết quả muốn tạo (1-4)."
+    },
+    "referenceImagePath": {
+      "type": "string",
+      "description": "Đường dẫn ảnh tham chiếu hoặc start frame trong project (ví dụ assets/hero.png)."
+    },
+    "referenceRole": {
+      "type": "string",
+      "enum": ["ingredient", "start_frame"],
+      "description": "Cách dùng ảnh tham chiếu: ingredient (tham chiếu nhân vật/vật thể) hoặc start_frame (khung hình bắt đầu cho animation)."
+    },
+    "outputFolder": {
+      "type": "string",
+      "description": "Thư mục lưu file kết quả trong project (mặc định assets/flow)."
+    },
+    "fileNamePrefix": {
+      "type": "string",
+      "description": "Tiền tố tên file lưu về."
+    },
+    "extractFrames": {
+      "type": "boolean",
+      "description": "Nếu tạo video animation và máy có ffmpeg, tự trích xuất thêm GIF và chuỗi PNG frame."
+    },
+    "autoLaunch": {
+      "type": "boolean",
+      "description": "Tự mở trình duyệt với profile đã cấu hình nếu CDP chưa chạy (mặc định true)."
+    },
+    "timeoutSeconds": {
+      "type": "integer",
+      "minimum": 15,
+      "maximum": 600,
+      "description": "Thời gian chờ tối đa (giây)."
+    },
+    "browserType": {
+      "type": "string",
+      "enum": ["auto", "chrome", "edge", "custom"]
+    },
+    "browserExecutable": {
+      "type": "string"
+    },
+    "profileMode": {
+      "type": "string",
+      "enum": ["dedicated", "existing", "cdp-only"]
+    },
+    "userDataDir": {
+      "type": "string"
+    },
+    "profileDirectory": {
+      "type": "string"
+    },
+    "cdpPort": {
+      "type": "integer"
+    },
+    "flowUrl": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

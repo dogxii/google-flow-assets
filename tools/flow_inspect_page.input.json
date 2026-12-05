@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "cdpPort": {
+      "type": "integer",
+      "description": "Cổng CDP (mặc định 9222)."
+    },
+    "flowUrl": {
+      "type": "string",
+      "description": "URL Google Flow."
+    }
+  },
+  "additionalProperties": false
+}

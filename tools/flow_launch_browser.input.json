@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "browserType": {
+      "type": "string",
+      "enum": ["auto", "chrome", "edge", "custom"],
+      "description": "Trình duyệt sử dụng."
+    },
+    "browserExecutable": {
+      "type": "string",
+      "description": "Đường dẫn executable tuỳ chọn."
+    },
+    "profileMode": {
+      "type": "string",
+      "enum": ["dedicated", "existing", "cdp-only"],
+      "description": "Chế độ profile: dedicated (profile riêng nhớ đăng nhập), existing (profile Chrome/Edge có sẵn), hoặc cdp-only (chỉ gắn vào cổng đang mở)."
+    },
+    "userDataDir": {
+      "type": "string",
+      "description": "Thư mục User Data của Chrome/Edge khi dùng existing."
+    },
+    "profileDirectory": {
+      "type": "string",
+      "description": "Tên profile (Default, Profile 1...)."
+    },
+    "cdpPort": {
+      "type": "integer",
+      "description": "Cổng CDP (mặc định 9222)."
+    },
+    "flowUrl": {
+      "type": "string",
+      "description": "URL Google Flow (mặc định https://flow.google.com/)."
+    }
+  },
+  "additionalProperties": false
+}
