@@ -1,18 +1,28 @@
 ---
 name: google-flow-assets
-description: Generates game assets (sprites, items, backgrounds, tilesets, UI, sprite sheets, and animations) through Google Flow using a pre-logged-in browser profile. Use when the person asks to generate assets with Google Flow or animate an asset via their browser profile.
+description: Generates game assets (sprites, items, backgrounds, tilesets, UI, sprite sheets, and animations) through Google Flow using a dedicated persistent Chrome/Edge browser profile or an open CDP port. Use when asked to generate or animate game assets with Google Flow.
 ---
 
 # Google Flow Assets
 
-Generate game assets through the person's logged-in Google Flow browser session (`https://flow.google.com/`), saving images and animation clips directly into the project.
+Generate game assets through a logged-in Google Flow browser session (`https://flow.google.com/`), saving images and animation clips directly into the project.
+
+## Commands (OhMyGame v3)
+
+- `omg google-flow-assets status` — Check CDP connection, managed browser process, installed programs (`chrome`, `edge`, `ffmpeg`), and Google Flow tab state.
+- `omg google-flow-assets launch` — Launch a managed Chrome/Edge browser with a persistent dedicated profile (or attach in `cdp-only` mode) and open Google Flow.
+- `omg google-flow-assets stop` — Stop the plugin-managed Google Flow browser process cleanly.
+- `omg google-flow-assets generate "<prompt>" [--asset-type sprite] [--aspect-ratio 1:1] [--reference-image-path ...]` — Generate an image, spritesheet, or video animation and save outputs into the project.
+- `omg google-flow-assets capture-latest [--count 4] [--media-type all|image|video]` — Download the newest generated media already visible on the open Google Flow tab.
+- `omg google-flow-assets inspect` — Inspect DOM elements and media currently visible on the Google Flow tab for debugging.
 
 ## Workflow
 
-1. **Check browser state**: Call `flow_browser_status`.
-   - If `cdpConnected` is `false`, call `flow_launch_browser` to open the configured Chrome/Edge profile on the CDP port.
-   - If `pageState.needsLogin` is `true`, ask the person to sign into their Google account in the opened browser window, then retry. Never ask for passwords or credentials in chat.
-2. **Generate asset**: Call `flow_generate_asset` with a clear English visual prompt and the appropriate `assetType`:
+1. **Check browser state**: Run `omg google-flow-assets status`.
+   - If `cdpConnected` is `false`, run `omg google-flow-assets launch` to open Chrome/Edge with the plugin's persistent `dedicated` profile (or use `profileMode: "cdp-only"` if the user launched Chrome/Edge externally with `--remote-debugging-port=9222`).
+   - If `chrome` or `edge` is not auto-detected, instruct the user to configure it via `omg plugin program google-flow-assets chrome <path>`.
+   - If `pageState.needsLogin` is `true`, ask the user to sign in to their Google account in the opened browser window, then retry. Never ask for passwords or credentials in chat.
+2. **Generate asset**: Run `omg google-flow-assets generate` with a clear English visual prompt and the appropriate `assetType`:
    - `sprite`: Characters, enemies, NPCs (isolated on solid white background for easy background removal).
    - `item`: Weapons, pickups, icons, props.
    - `environment`: Backgrounds, parallax layers, scenes.
@@ -22,7 +32,7 @@ Generate game assets through the person's logged-in Google Flow browser session 
    - `animation`: Switches Google Flow to Video mode (Veo / Frames / Ingredients) to animate a prompt or a `referenceImagePath` (`referenceRole: "start_frame"` or `"ingredient"`).
    - `custom`: Sends `prompt` verbatim without template wrapping.
 3. **Post-process for game readiness**:
-   - For `sprite`, `item`, or `ui`, use `remove_image_background` on the saved file if transparent alpha is needed.
-   - For `spritesheet`, inspect the saved image and split frames with `image_grid_split`, optionally removing background per frame.
-   - For `animation` videos, set `extractFrames: true` (uses `ffmpeg` if installed) or use `video_frame_strip` / `compose_gif` to turn the clip into game frames or a looping GIF.
-4. **Recovery**: If generation timed out in tool polling while Google Flow is still rendering or finished right after timeout, call `flow_inspect_page` or run the `capture-latest` command to pull the finished media from the open Flow tab. If native CDP is unavailable, `browser_use` can also operate the built-in Browser panel on `https://flow.google.com/`.
+   - For `sprite`, `item`, or `ui`, use `omg image cutout` (or OhMyGame's image tools) on the saved file if transparent alpha is needed.
+   - For `spritesheet`, inspect the saved image and split frames before wiring animations.
+   - For `animation` videos, pass `--extract-frames` (runs `ffmpeg` via `host.run` if installed) to extract a looping `.gif` preview and PNG frame sequence.
+4. **Recovery**: If generation timed out while Google Flow was still rendering, run `omg google-flow-assets inspect` or `omg google-flow-assets capture-latest` to download the finished media from the open Flow tab.

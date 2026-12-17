@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,165 +10,89 @@
     <script type="module" src="./main.js"></script>
   </head>
   <body>
-    <omg-page
-      heading="Google Flow Assets"
-      description="Tạo sprite, icon, background, spritesheet và animation qua trình duyệt đã đăng nhập Google Flow."
-    >
-      <omg-stack slot="actions" direction="row" gap="2" wrap>
-        <omg-command-button id="btn-launch" command="launch-browser" variant="secondary">
-          Mở Browser
-        </omg-command-button>
-        <omg-command-button id="btn-check" command="check-status" variant="ghost" quiet>
-          Kiểm tra
-        </omg-command-button>
-      </omg-stack>
+    <omg-panel>
+      <omg-status slot="header" id="conn-status" tone="neutral"></omg-status>
+      <omg-badge slot="header" id="flow-state-badge" tone="neutral"></omg-badge>
+      <span slot="header" class="header-spacer"></span>
+      <omg-button slot="header" id="btn-launch" variant="secondary" size="sm"></omg-button>
+      <omg-button slot="header" id="btn-stop" variant="ghost" size="sm" hidden></omg-button>
+      <omg-button slot="header" id="btn-check" variant="ghost" size="sm"></omg-button>
 
-      <omg-stack gap="4">
-        <omg-stack direction="row" align="center" justify="between" wrap>
-          <omg-status id="conn-status" tone="neutral">Đang kiểm tra kết nối CDP…</omg-status>
-          <omg-badge id="flow-state-badge" tone="neutral">Chưa kết nối</omg-badge>
-        </omg-stack>
-
+      <omg-stack gap="4" class="panel-body">
         <omg-banner id="status-banner" tone="info" hidden></omg-banner>
 
-        <omg-disclosure id="profile-disclosure" heading="Browser Profile & Kết nối CDP">
+        <omg-disclosure id="profile-disclosure">
           <omg-stack gap="3">
-            <omg-select id="profile-mode" label="Chế độ Browser Profile" value="dedicated">
-              <option value="dedicated">Profile riêng cho Flow (khuyên dùng, không xung đột Chrome đang mở)</option>
-              <option value="existing">Dùng Chrome / Edge Profile có sẵn trên máy</option>
-              <option value="cdp-only">Chỉ kết nối vào trình duyệt đã mở sẵn CDP</option>
-            </omg-select>
+            <omg-select id="profile-mode" value="dedicated"></omg-select>
 
-            <div id="existing-profile-fields" hidden>
-              <omg-stack gap="3">
-                <omg-select id="local-profile-pick" label="Chọn Profile phát hiện trên máy">
-                  <option value="">-- Đang tải danh sách profile --</option>
-                </omg-select>
-                <omg-grid min="150" gap="3">
-                  <omg-input
-                    id="user-data-dir"
-                    label="Thư mục User Data"
-                    placeholder="C:\Users\...\Google\Chrome\User Data"
-                  ></omg-input>
-                  <omg-input
-                    id="profile-directory"
-                    label="Tên Profile Directory"
-                    value="Default"
-                    placeholder="Default, Profile 1..."
-                  ></omg-input>
-                </omg-grid>
-              </omg-stack>
-            </div>
+            <p id="mode-hint" class="subtle-text"></p>
 
             <omg-grid min="140" gap="3">
-              <omg-select id="browser-type" label="Trình duyệt" value="auto">
-                <option value="auto">Tự động (Chrome / Edge)</option>
-                <option value="chrome">Google Chrome</option>
-                <option value="edge">Microsoft Edge</option>
-              </omg-select>
-              <omg-input id="cdp-port" label="Cổng CDP" value="9222"></omg-input>
+              <omg-select id="browser-type" value="auto"></omg-select>
+              <omg-input id="cdp-port" type="number" min="1024" max="65535" value="9222"></omg-input>
             </omg-grid>
 
-            <omg-input
-              id="flow-url"
-              label="URL Google Flow"
-              value="https://flow.google.com/"
-            ></omg-input>
+            <omg-input id="flow-url" value="https://flow.google.com/"></omg-input>
+
+            <p id="program-hint" class="subtle-text"></p>
           </omg-stack>
         </omg-disclosure>
 
-        <omg-section heading="Tạo Asset mới">
+        <omg-section id="generate-section">
           <omg-stack gap="3">
-            <omg-select id="asset-type" label="Loại game asset" value="sprite">
-              <option value="sprite">Nhân vật / Sprite (nền tách sạch)</option>
-              <option value="item">Vật phẩm / Icon / Vũ khí</option>
-              <option value="environment">Background / Cảnh quan</option>
-              <option value="tileset">Tileset / Texture lưới</option>
-              <option value="ui">UI / Khung / Nút</option>
-              <option value="spritesheet">Sprite Sheet Animation (ảnh nhiều frame)</option>
-              <option value="animation">Animation Video (Google Flow Video / Veo)</option>
-              <option value="custom">Tự do (giữ nguyên prompt)</option>
-            </omg-select>
+            <omg-select id="asset-type" value="sprite"></omg-select>
 
-            <omg-textarea
-              id="prompt-input"
-              label="Mô tả asset (Prompt)"
-              rows="3"
-              placeholder="Ví dụ: cute chibi knight holding a glowing sword, hand-painted 2D game art..."
-            ></omg-textarea>
+            <omg-textarea id="prompt-input" rows="3"></omg-textarea>
 
             <omg-grid min="120" gap="3">
-              <omg-select id="aspect-ratio" label="Tỉ lệ" value="1:1">
-                <option value="1:1">1:1 (Vuông)</option>
-                <option value="16:9">16:9 (Ngang)</option>
-                <option value="9:16">9:16 (Dọc)</option>
+              <omg-select id="aspect-ratio" value="1:1">
+                <option value="1:1">1:1</option>
+                <option value="16:9">16:9</option>
+                <option value="9:16">9:16</option>
                 <option value="4:3">4:3</option>
                 <option value="3:4">3:4</option>
               </omg-select>
-              <omg-select id="outputs-count" label="Số kết quả" value="1">
+              <omg-select id="outputs-count" value="1">
                 <option value="1">1</option>
                 <option value="2">2</option>
                 <option value="3">3</option>
                 <option value="4">4</option>
               </omg-select>
-              <omg-input id="output-folder" label="Thư mục lưu" value="assets/flow"></omg-input>
+              <omg-input id="output-folder" value="assets/flow"></omg-input>
             </omg-grid>
 
-            <omg-disclosure heading="Ảnh tham chiếu / Start Frame & Tuỳ chọn Animation">
+            <omg-disclosure id="ref-disclosure">
               <omg-stack gap="3">
-                <omg-select id="ref-image-pick" label="Chọn ảnh sẵn có trong project">
-                  <option value="">Không dùng ảnh tham chiếu</option>
-                </omg-select>
-                <omg-input
-                  id="ref-image-path"
-                  label="Hoặc nhập đường dẫn ảnh trong project"
-                  placeholder="assets/flow/sprite-knight.png"
-                ></omg-input>
-                <omg-select id="ref-role" label="Vai trò ảnh tham chiếu" value="ingredient">
-                  <option value="ingredient">Ingredient (tham chiếu nhân vật / phong cách)</option>
-                  <option value="start_frame">Start Frame (khung hình bắt đầu cho video)</option>
-                </omg-select>
-                <omg-checkbox
-                  id="extract-frames"
-                  label="Tự trích xuất GIF & PNG frames khi tạo Animation Video (nếu có ffmpeg)"
-                  checked
-                ></omg-checkbox>
+                <omg-select id="ref-image-pick"></omg-select>
+                <omg-input id="ref-image-path" placeholder="assets/flow/sprite-knight.png"></omg-input>
+                <omg-select id="ref-role" value="ingredient"></omg-select>
+                <omg-checkbox id="extract-frames" checked></omg-checkbox>
               </omg-stack>
             </omg-disclosure>
 
             <omg-stack direction="row" gap="2" wrap>
-              <omg-command-button id="btn-generate" command="generate" variant="primary">
-                Tạo Asset trên Flow
-              </omg-command-button>
-              <omg-command-button id="btn-capture" command="capture-latest" variant="secondary">
-                Lấy mới nhất từ tab Flow
-              </omg-command-button>
+              <omg-button id="btn-generate" variant="primary"></omg-button>
+              <omg-button id="btn-capture" variant="secondary"></omg-button>
             </omg-stack>
           </omg-stack>
         </omg-section>
 
-        <omg-section heading="Asset đã lưu trong project">
-          <omg-button slot="actions" id="btn-refresh-assets" variant="ghost">Làm mới</omg-button>
-          <omg-empty
-            id="assets-empty"
-            heading="Chưa có asset nào"
-            description="Ảnh hoặc video tạo từ Google Flow sẽ lưu vào thư mục output và hiện ở đây."
-          ></omg-empty>
+        <omg-section id="assets-section">
+          <omg-button slot="actions" id="btn-refresh-assets" variant="ghost" size="sm"></omg-button>
+          <omg-empty id="assets-empty"></omg-empty>
           <omg-grid id="assets-grid" min="150" gap="3" hidden></omg-grid>
         </omg-section>
 
-        <omg-disclosure heading="Nhật ký & Debug Google Flow">
+        <omg-disclosure id="debug-disclosure">
           <omg-stack gap="2">
             <omg-stack direction="row" gap="2" wrap>
-              <omg-command-button id="btn-inspect" command="inspect-page" variant="secondary">
-                Kiểm tra DOM trang Flow
-              </omg-command-button>
-              <omg-button id="btn-clear-log" variant="ghost">Xoá log</omg-button>
+              <omg-button id="btn-inspect" variant="secondary" size="sm"></omg-button>
+              <omg-button id="btn-clear-log" variant="ghost" size="sm"></omg-button>
             </omg-stack>
-            <omg-log id="debug-log" empty="Chưa có nhật ký." follow></omg-log>
+            <omg-log id="debug-log" follow></omg-log>
           </omg-stack>
         </omg-disclosure>
       </omg-stack>
-    </omg-page>
+    </omg-panel>
   </body>
 </html>

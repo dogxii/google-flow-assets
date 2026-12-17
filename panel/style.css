@@ -1,19 +1,28 @@
+.header-spacer {
+  flex: 1 1 auto;
+}
+
+.panel-body {
+  padding-bottom: var(--space-4, 16px);
+}
+
+.subtle-text {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #6b7280);
+  line-height: 1.45;
+}
+
 .asset-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-}
-
-.asset-meta {
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-muted);
-  word-break: break-word;
+  gap: var(--space-2, 8px);
 }
 
 .asset-video {
   width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm, 6px);
-  background: var(--color-surface-sunken, #111);
+  background: var(--color-stage, #111);
   object-fit: contain;
 }

@@ -1,0 +1,98 @@
+{
+  "name": "google-flow-assets",
+  "displayName": {
+    "en": "Google Flow Assets",
+    "vi": "Google Flow Assets"
+  },
+  "version": "0.2.0",
+  "minAppVersion": "0.0.0-beta.6",
+  "description": {
+    "en": "Generate game assets (sprites, icons, backgrounds, UI, sprite sheets, and animations) via Google Flow using a logged-in browser profile.",
+    "vi": "Tạo game asset (sprite, icon, background, UI, spritesheet, animation) bằng Google Flow qua browser profile đã đăng nhập sẵn."
+  },
+  "about": {
+    "en": "Controls a Chrome or Edge browser with a dedicated persistent profile (or connects to an already-open CDP port) signed in to Google Flow to submit prompts with optional reference images or start frames, wait for generated images or Veo videos, and save them directly into your project's asset folder (with optional GIF and PNG frame extraction via ffmpeg).",
+    "vi": "Điều khiển trình duyệt Chrome/Edge dùng profile riêng bền vững (hoặc kết nối cổng CDP mở sẵn) đã đăng nhập Google Flow để gửi prompt (kèm ảnh tham chiếu hoặc start frame), tự động chờ tạo ảnh/video và tải về thư mục asset của project (hỗ trợ trích xuất GIF & PNG frames qua ffmpeg)."
+  },
+  "categories": [
+    "art",
+    "video",
+    "workflow"
+  ],
+  "icon": "assets/icon.svg",
+  "uses": [
+    "project_assets"
+  ],
+  "programs": {
+    "chrome": {
+      "about": {
+        "en": "Google Chrome or Chromium browser for Google Flow CDP automation",
+        "vi": "Trình duyệt Google Chrome hoặc Chromium để tự động hoá Google Flow qua CDP"
+      },
+      "find": [
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+        "~/AppData/Local/Google/Chrome/Application/chrome.exe"
+      ]
+    },
+    "edge": {
+      "about": {
+        "en": "Microsoft Edge browser for Google Flow CDP automation",
+        "vi": "Trình duyệt Microsoft Edge để tự động hoá Google Flow qua CDP"
+      },
+      "find": [
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "~/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+        "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+        "~/AppData/Local/Microsoft/Edge/Application/msedge.exe"
+      ]
+    },
+    "ffmpeg": {
+      "about": {
+        "en": "FFmpeg (optional) to extract looping GIF previews and PNG frame sequences from animation videos",
+        "vi": "FFmpeg (tuỳ chọn) để trích xuất GIF preview và chuỗi PNG frames từ video animation"
+      },
+      "find": [
+        "ffmpeg",
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg"
+      ]
+    }
+  },
+  "skills": "skills",
+  "entries": "./entries.mjs",
+  "pages": [
+    {
+      "id": "main",
+      "place": "project",
+      "file": "panel/index.html",
+      "title": {
+        "en": "Google Flow Assets",
+        "vi": "Google Flow Assets"
+      },
+      "area": "right"
+    }
+  ],
+  "try": [
+    {
+      "en": "Generate a pixel art knight character sprite using Google Flow and save it into assets/flow",
+      "vi": "Dùng Google Flow tạo sprite nhân vật hiệp sĩ pixel art và lưu vào thư mục assets"
+    },
+    {
+      "en": "Create a walking animation (spritesheet or video) for my character from a reference image using Google Flow",
+      "vi": "Tạo animation đi bộ (spritesheet hoặc video) cho nhân vật từ ảnh tham chiếu bằng Google Flow"
+    },
+    {
+      "en": "Check the Google Flow browser connection and capture the latest generated assets into the project",
+      "vi": "Kiểm tra kết nối trình duyệt và lấy các asset mới nhất từ Google Flow về project"
+    }
+  ]
+}

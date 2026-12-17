@@ -1,17 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import {
   CdpClient,
   activateCdpTab,
-  ensureBrowserWithCdp,
   getCdpTargets,
+  getCdpVersion,
   openCdpTab,
+  sleep,
 } from "./cdp.mjs";
-
-const execFileAsync = promisify(execFile);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const ASSET_PROMPT_TEMPLATES = {
   sprite: (p) =>
@@ -46,22 +42,27 @@ function slugify(text, fallback = "asset") {
   return cleaned || fallback;
 }
 
-function sanitizeRelativeOutputFolder(folder) {
+export function sanitizeRelativeOutputFolder(folder) {
   const raw = String(folder || "assets/flow").replace(/\\/g, "/").trim();
-  const parts = raw
-    .split("/")
-    .filter((p) => p && p !== "." && p !== "..");
+  const parts = raw.split("/").filter((p) => p && p !== "." && p !== "..");
   return parts.length ? parts.join("/") : "assets/flow";
 }
 
 function resolveProjectFilePath(projectFolder, targetPath) {
   const trimmed = String(targetPath || "").trim();
   if (!trimmed) return null;
-  const resolved = path.isAbsolute(trimmed)
+  const projectRoot = fs.realpathSync(projectFolder);
+  const candidate = path.isAbsolute(trimmed)
     ? path.resolve(trimmed)
-    : path.resolve(projectFolder, trimmed);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`Không tìm thấy file tham chiếu: ${trimmed}`);
+    : path.resolve(projectRoot, trimmed);
+  let resolved;
+  try {
+    resolved = fs.realpathSync(candidate);
+  } catch {
+    throw new Error(`Không tìm thấy file tham chiếu trong project: ${trimmed}`);
+  }
+  if (resolved !== projectRoot && !resolved.startsWith(`${projectRoot}${path.sep}`)) {
+    throw new Error(`File tham chiếu phải nằm trong thư mục project: ${trimmed}`);
   }
   return resolved;
 }
@@ -77,17 +78,35 @@ function extensionFromMime(mime = "", fallback = "png") {
   return fallback;
 }
 
-export async function findOrOpenFlowTab(port, flowUrl = "https://flow.google.com/") {
-  const targets = await getCdpTargets(port);
-  const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+export function isFlowTab(target) {
+  return (
+    target?.type === "page" &&
+    Boolean(target.webSocketDebuggerUrl) &&
+    /flow\.google\.com|labs\.google/i.test(target.url || "")
+  );
+}
 
-  let target =
-    pages.find((t) => /flow\.google\.com|labs\.google/i.test(t.url || "")) ||
-    null;
+/** Read-only CDP connection to an existing Flow tab: no tab creation, activation, or focus stealing. */
+export async function connectFlowTab(target) {
+  if (!target?.webSocketDebuggerUrl) {
+    throw new Error("Không tìm thấy WebSocket debugger cho tab Google Flow.");
+  }
+  const cdp = await CdpClient.connect(target.webSocketDebuggerUrl);
+  await cdp.send("Runtime.enable");
+  return cdp;
+}
+
+export async function findOrOpenFlowTab(
+  port,
+  flowUrl = "https://flow.google.com/",
+  { fetchFn = globalThis.fetch, signal } = {},
+) {
+  const targets = await getCdpTargets(port, { fetchFn });
+  let target = targets.find(isFlowTab) || null;
 
   let openedNew = false;
   if (!target) {
-    target = await openCdpTab(port, flowUrl);
+    target = await openCdpTab(port, flowUrl, { fetchFn });
     openedNew = true;
   }
 
@@ -95,7 +114,7 @@ export async function findOrOpenFlowTab(port, flowUrl = "https://flow.google.com
     throw new Error("Không tìm thấy WebSocket debugger cho tab Google Flow.");
   }
 
-  await activateCdpTab(port, target.id);
+  await activateCdpTab(port, target.id, { fetchFn });
   const cdp = await CdpClient.connect(target.webSocketDebuggerUrl);
   await cdp.enableDomains();
   try {
@@ -109,25 +128,32 @@ export async function findOrOpenFlowTab(port, flowUrl = "https://flow.google.com
         const ready = await cdp.evaluate("document.readyState");
         if (ready === "complete" || ready === "interactive") break;
       } catch {}
-      await sleep(300);
+      await sleep(300, signal);
     }
-    await sleep(1200);
+    await sleep(1200, signal);
   }
 
   return { cdp, target, openedNew };
 }
 
-const INSPECT_SCRIPT = `(() => {
-  const queryAllDeep = (selector, root = document) => {
-    const out = [];
+const DOM_HELPERS = `
+  const collectRoots = (root = document) => {
+    const roots = [];
     const visit = (node) => {
       if (!node || typeof node.querySelectorAll !== 'function') return;
-      for (const el of node.querySelectorAll(selector)) out.push(el);
+      roots.push(node);
       for (const el of node.querySelectorAll('*')) {
         if (el.shadowRoot) visit(el.shadowRoot);
       }
     };
     visit(root);
+    return roots;
+  };
+  const queryRoots = (roots, selector) => {
+    const out = [];
+    for (const r of roots) {
+      for (const el of r.querySelectorAll(selector)) out.push(el);
+    }
     return out;
   };
   const isVisible = (el) => {
@@ -137,6 +163,11 @@ const INSPECT_SCRIPT = `(() => {
     const r = el.getBoundingClientRect();
     return r.width > 4 && r.height > 4;
   };
+`;
+
+const INSPECT_SCRIPT = `(() => {
+  ${DOM_HELPERS}
+  const roots = collectRoots(document);
   const rectInfo = (el) => {
     const r = el.getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), width: Math.round(r.width), height: Math.round(r.height), top: Math.round(r.top), left: Math.round(r.left) };
@@ -157,7 +188,7 @@ const INSPECT_SCRIPT = `(() => {
   const host = location.hostname;
   const bodyText = (document.body?.innerText || '').slice(0, 2000);
 
-  const textboxes = queryAllDeep('textarea, [contenteditable="true"], [role="textbox"]')
+  const textboxes = queryRoots(roots, 'textarea, [contenteditable="true"], [role="textbox"]')
     .filter(isVisible)
     .map((el) => {
       const r = rectInfo(el);
@@ -173,7 +204,7 @@ const INSPECT_SCRIPT = `(() => {
     })
     .sort((a, b) => b.score - a.score);
 
-  const buttons = queryAllDeep('button, [role="button"], a[role="button"]')
+  const buttons = queryRoots(roots, 'button, [role="button"], a[role="button"]')
     .filter(isVisible)
     .map((el) => ({
       label: labelOf(el).slice(0, 100),
@@ -183,7 +214,7 @@ const INSPECT_SCRIPT = `(() => {
       rect: rectInfo(el),
     }));
 
-  const loginLink = queryAllDeep('a[href*="accounts.google.com"], a')
+  const loginLink = queryRoots(roots, 'a[href*="accounts.google.com"], a')
     .filter(isVisible)
     .find((a) => /accounts\\.google\\.com/i.test(a.getAttribute('href') || '') || /^(sign in|log in|đăng nhập)$/i.test(labelOf(a)));
   const signInBtn = buttons.find((b) => /^(sign in|log in|đăng nhập|get started|bắt đầu)$/i.test(b.label));
@@ -202,8 +233,7 @@ const INSPECT_SCRIPT = `(() => {
       const combined = (b.label + ' ' + b.ariaLabel).toLowerCase();
       if (/settings|agent|ingredient|add media|upload/i.test(combined)) return false;
       if (/^(generate|create|send|submit|tạo|gửi)$/i.test(b.label.trim())) return true;
-      if (/(generate|create|send|arrow_upward|arrow_forward|spark|submit|tạo|gửi)/i.test(combined)) return true;
-      return false;
+      return /(generate|create|send|arrow_upward|arrow_forward|spark|submit|tạo|gửi)/i.test(combined);
     });
     if (candidates.length > 0) {
       candidates.sort((a, b) => b.rect.x - a.rect.x);
@@ -220,7 +250,7 @@ const INSPECT_SCRIPT = `(() => {
     /new project|create project|dự án mới|tạo dự án|\\+\\s*new/i.test(b.label + ' ' + b.ariaLabel)
   ) || null;
 
-  const images = queryAllDeep('img')
+  const images = queryRoots(roots, 'img')
     .filter((img) => {
       const src = img.currentSrc || img.src || '';
       if (!src) return false;
@@ -240,7 +270,7 @@ const INSPECT_SCRIPT = `(() => {
       rect: rectInfo(img),
     }));
 
-  const videos = queryAllDeep('video')
+  const videos = queryRoots(roots, 'video')
     .map((v) => {
       const sourceEl = v.querySelector('source');
       const src = v.currentSrc || v.src || sourceEl?.src || '';
@@ -255,12 +285,12 @@ const INSPECT_SCRIPT = `(() => {
     })
     .filter((v) => Boolean(v.src));
 
-  const alerts = queryAllDeep('[role="alert"], [aria-live="assertive"], .error, [data-error]')
+  const alerts = queryRoots(roots, '[role="alert"], [aria-live="assertive"], .error, [data-error]')
     .filter(isVisible)
     .map((el) => labelOf(el).slice(0, 300))
     .filter(Boolean);
 
-  const fileInputsCount = queryAllDeep('input[type="file"]').length;
+  const fileInputsCount = queryRoots(roots, 'input[type="file"]').length;
 
   return {
     url,
@@ -287,31 +317,18 @@ export async function inspectFlowPage(cdp) {
   return await cdp.evaluate(INSPECT_SCRIPT);
 }
 
-async function clickButtonByPattern(cdp, regexSource, { flags = "i", minX = 320, preferInMenu = false } = {}) {
+async function clickButtonByPattern(
+  cdp,
+  regexSource,
+  { flags = "i", minX = 320, preferInMenu = false, signal } = {},
+) {
   const found = await cdp.evaluate(`(() => {
-    const queryAllDeep = (selector, root = document) => {
-      const out = [];
-      const visit = (node) => {
-        if (!node || typeof node.querySelectorAll !== 'function') return;
-        for (const el of node.querySelectorAll(selector)) out.push(el);
-        for (const el of node.querySelectorAll('*')) {
-          if (el.shadowRoot) visit(el.shadowRoot);
-        }
-      };
-      visit(root);
-      return out;
-    };
+    ${DOM_HELPERS}
+    const roots = collectRoots(document);
     const re = new RegExp(${JSON.stringify(regexSource)}, ${JSON.stringify(flags)});
-    const isVisible = (el) => {
-      const s = getComputedStyle(el);
-      if (s.display === 'none' || s.visibility === 'hidden') return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 4 && r.height > 4;
-    };
-    const menuRoots = ${preferInMenu ? "queryAllDeep('[role=\"menu\"], [role=\"listbox\"], [role=\"dialog\"], [data-radix-popper-content-wrapper]').filter(isVisible)" : "[]"};
-    const pool = menuRoots.length > 0
-      ? menuRoots.flatMap((root) => queryAllDeep('button, [role=\"button\"], [role=\"menuitem\"], [role=\"option\"], [role=\"tab\"]', root))
-      : queryAllDeep('button, [role=\"button\"], [role=\"menuitem\"], [role=\"option\"], [role=\"tab\"]');
+    const menuRoots = ${preferInMenu ? 'queryRoots(roots, \'[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]\').filter(isVisible)' : "[]"};
+    const searchRoots = menuRoots.length > 0 ? menuRoots.flatMap((r) => collectRoots(r)) : roots;
+    const pool = queryRoots(searchRoots, 'button, [role="button"], [role="menuitem"], [role="option"], [role="tab"]');
 
     const candidates = pool
       .filter(isVisible)
@@ -326,11 +343,11 @@ async function clickButtonByPattern(cdp, regexSource, { flags = "i", minX = 320,
 
   if (!found) return null;
   await cdp.clickPoint(found.x, found.y);
-  await sleep(350);
+  await sleep(350, signal);
   return found;
 }
 
-async function ensureInProjectWorkspace(cdp, onProgress) {
+async function ensureInProjectWorkspace(cdp, onProgress, signal) {
   let state = await inspectFlowPage(cdp);
   if (state.needsLogin) {
     throw new Error(
@@ -344,7 +361,7 @@ async function ensureInProjectWorkspace(cdp, onProgress) {
     await cdp.clickPoint(state.newProjectButton.rect.x, state.newProjectButton.rect.y);
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
-      await sleep(600);
+      await sleep(600, signal);
       state = await inspectFlowPage(cdp);
       if (state.inWorkspace) return state;
     }
@@ -355,10 +372,13 @@ async function ensureInProjectWorkspace(cdp, onProgress) {
   );
 }
 
-async function configureFlowModeAndRatio(cdp, { mode, referenceRole, aspectRatio, outputs, onProgress }) {
-  const settingsTrigger = await clickButtonByPattern(cdp, "settings trigger", { minX: 320 });
+async function configureFlowModeAndRatio(
+  cdp,
+  { mode, referenceRole, aspectRatio, outputs, onProgress, signal },
+) {
+  const settingsTrigger = await clickButtonByPattern(cdp, "settings trigger", { minX: 320, signal });
   if (settingsTrigger) {
-    await sleep(300);
+    await sleep(300, signal);
     if (mode === "video") {
       onProgress?.("Đang chọn chế độ Video trên Google Flow…");
       await clickButtonByPattern(
@@ -368,10 +388,10 @@ async function configureFlowModeAndRatio(cdp, { mode, referenceRole, aspectRatio
           : referenceRole === "ingredient"
             ? "ingredients|video\\s*ingredients|video"
             : "^video$|create video",
-        { minX: 320, preferInMenu: true },
+        { minX: 320, preferInMenu: true, signal },
       );
     } else if (mode === "image") {
-      await clickButtonByPattern(cdp, "^image$|create image", { minX: 320, preferInMenu: true });
+      await clickButtonByPattern(cdp, "^image$|create image", { minX: 320, preferInMenu: true, signal });
     }
 
     if (aspectRatio) {
@@ -379,6 +399,7 @@ async function configureFlowModeAndRatio(cdp, { mode, referenceRole, aspectRatio
       await clickButtonByPattern(cdp, `^${escapedRatio}$|\\b${escapedRatio}\\b`, {
         minX: 320,
         preferInMenu: true,
+        signal,
       });
     }
 
@@ -386,11 +407,12 @@ async function configureFlowModeAndRatio(cdp, { mode, referenceRole, aspectRatio
       await clickButtonByPattern(cdp, `^x?${Number(outputs)}$`, {
         minX: 320,
         preferInMenu: true,
+        signal,
       });
     }
 
     await cdp.pressKey("Escape", { code: "Escape", windowsVirtualKeyCode: 27 });
-    await sleep(250);
+    await sleep(250, signal);
     return;
   }
 
@@ -403,12 +425,12 @@ async function configureFlowModeAndRatio(cdp, { mode, referenceRole, aspectRatio
         : referenceRole === "ingredient"
           ? "^(video\\s*ingredients|ingredients to video|video)$"
           : "^(video)$",
-      { minX: 320 },
+      { minX: 320, signal },
     );
   }
 }
 
-async function uploadReferenceImage(cdp, filePath, referenceRole, onProgress) {
+async function uploadReferenceImage(cdp, filePath, referenceRole, onProgress, signal) {
   onProgress?.(`Đang đính kèm ảnh tham chiếu (${path.basename(filePath)})…`);
 
   // Strategy 1: direct <input type="file">
@@ -419,11 +441,8 @@ async function uploadReferenceImage(cdp, filePath, referenceRole, onProgress) {
   });
 
   if (query?.nodeId) {
-    await cdp.send("DOM.setFileInputFiles", {
-      nodeId: query.nodeId,
-      files: [filePath],
-    });
-    await sleep(1200);
+    await cdp.send("DOM.setFileInputFiles", { nodeId: query.nodeId, files: [filePath] });
+    await sleep(1200, signal);
     return true;
   }
 
@@ -435,7 +454,7 @@ async function uploadReferenceImage(cdp, filePath, referenceRole, onProgress) {
       referenceRole === "start_frame"
         ? "add start frame|start frame|add ingredients|upload media|upload"
         : "add ingredients|upload media|upload|ingredient";
-    const clicked = await clickButtonByPattern(cdp, pattern, { minX: 320 });
+    const clicked = await clickButtonByPattern(cdp, pattern, { minX: 320, signal });
     if (!clicked) {
       throw new Error("Không tìm thấy nút tải ảnh tham chiếu trên thanh prompt Google Flow.");
     }
@@ -444,11 +463,11 @@ async function uploadReferenceImage(cdp, filePath, referenceRole, onProgress) {
     try {
       chooser = await chooserPromise;
     } catch {
-      // Maybe clicking Add ingredients opened a menu with "Upload" inside it
-      await sleep(300);
+      await sleep(300, signal);
       const secondClick = await clickButtonByPattern(cdp, "upload|from device|tải lên", {
         minX: 320,
         preferInMenu: true,
+        signal,
       });
       if (!secondClick) {
         throw new Error("Không mở được hộp thoại chọn ảnh trên Google Flow.");
@@ -462,12 +481,9 @@ async function uploadReferenceImage(cdp, filePath, referenceRole, onProgress) {
         files: [filePath],
       });
     } else {
-      await cdp.send("Page.handleFileChooser", {
-        action: "accept",
-        files: [filePath],
-      });
+      await cdp.send("Page.handleFileChooser", { action: "accept", files: [filePath] });
     }
-    await sleep(1500);
+    await sleep(1500, signal);
     return true;
   } finally {
     try {
@@ -489,9 +505,7 @@ async function downloadBrowserMedia(cdp, mediaItem) {
           if (r.ok) res = r;
         } catch {}
       }
-      if (!res) {
-        res = await fetch(src, { credentials: 'include' });
-      }
+      if (!res) res = await fetch(src, { credentials: 'include' });
       if (!res.ok) throw new Error('HTTP ' + res.status + ' khi tải media từ trình duyệt');
       const blob = await res.blob();
       return await new Promise((resolve, reject) => {
@@ -508,80 +522,98 @@ async function downloadBrowserMedia(cdp, mediaItem) {
   if (!match) {
     throw new Error("Dữ liệu media tải về không đúng định dạng base64.");
   }
-  const mime = match[1];
-  const buffer = Buffer.from(match[2], "base64");
-  return { mime, buffer };
+  return { mime: match[1], buffer: Buffer.from(match[2], "base64") };
 }
 
-async function maybeExtractVideoFrames(videoPath, outDir, baseName, onProgress) {
-  const created = {};
-  try {
-    await execFileAsync("ffmpeg", ["-version"], { timeout: 5000 });
-  } catch {
-    return created;
-  }
+async function maybeExtractVideoFrames({
+  host,
+  projectFolder,
+  relVideoPath,
+  safeSubdir,
+  baseName,
+  onProgress,
+}) {
+  const created = { extraFiles: [] };
+  const ffmpegBin = await host.which("ffmpeg").catch(() => null);
+  if (!ffmpegBin) return created;
 
   onProgress?.("Đang dùng ffmpeg trích xuất GIF preview và chuỗi PNG frames…");
-  const gifPath = path.join(outDir, `${baseName}.gif`);
-  const framesDir = path.join(outDir, `${baseName}-frames`);
-  fs.mkdirSync(framesDir, { recursive: true });
-
+  const relGifPath = `${safeSubdir}/${baseName}.gif`;
   try {
-    await execFileAsync(
+    const gifRes = await host.run(
       "ffmpeg",
-      ["-y", "-i", videoPath, "-vf", "fps=12,scale=512:-1:flags=lanczos", "-loop", "0", gifPath],
-      { timeout: 60000 },
+      ["-y", "-i", relVideoPath, "-vf", "fps=12,scale=512:-1:flags=lanczos", "-loop", "0", relGifPath],
+      { timeoutMs: 60000 },
     );
-    created.gifPath = gifPath;
-  } catch {}
-
-  try {
-    await execFileAsync(
-      "ffmpeg",
-      ["-y", "-i", videoPath, "-vf", "fps=12", path.join(framesDir, "frame_%03d.png")],
-      { timeout: 60000 },
-    );
-    const frameFiles = fs
-      .readdirSync(framesDir)
-      .filter((f) => f.endsWith(".png"))
-      .sort()
-      .map((f) => path.join(framesDir, f));
-    if (frameFiles.length > 0) {
-      created.framesDir = framesDir;
-      created.frameCount = frameFiles.length;
+    const absGifPath = path.resolve(projectFolder, relGifPath);
+    if (gifRes.exitCode === 0 && fs.existsSync(absGifPath)) {
+      created.gifPath = relGifPath;
+      created.extraFiles.push(absGifPath);
     }
   } catch {}
+
+  const relFramesDir = `${safeSubdir}/${baseName}-frames`;
+  const absFramesDir = path.resolve(projectFolder, relFramesDir);
+  try {
+    fs.mkdirSync(absFramesDir, { recursive: true });
+    const framesRes = await host.run(
+      "ffmpeg",
+      ["-y", "-i", relVideoPath, "-vf", "fps=12", `${relFramesDir}/frame_%03d.png`],
+      { timeoutMs: 60000 },
+    );
+    const frameFiles =
+      framesRes.exitCode === 0 && fs.existsSync(absFramesDir)
+        ? fs
+            .readdirSync(absFramesDir)
+            .filter((f) => f.endsWith(".png"))
+            .sort()
+        : [];
+    if (frameFiles.length > 0) {
+      created.framesDir = relFramesDir;
+      created.frameCount = frameFiles.length;
+      created.extraFiles.push(...frameFiles.map((f) => path.join(absFramesDir, f)));
+    } else {
+      fs.rmSync(absFramesDir, { recursive: true, force: true });
+    }
+  } catch {
+    try {
+      if (fs.existsSync(absFramesDir) && fs.readdirSync(absFramesDir).length === 0) {
+        fs.rmSync(absFramesDir, { recursive: true, force: true });
+      }
+    } catch {}
+  }
 
   return created;
 }
 
 async function saveMediaItems({
+  host,
   cdp,
   items,
   projectFolder,
   outputFolder,
   fileNamePrefix,
   extractFrames,
+  signal,
   onProgress,
 }) {
   const safeSubdir = sanitizeRelativeOutputFolder(outputFolder);
-  const absOutDir = path.resolve(projectFolder, safeSubdir);
-  fs.mkdirSync(absOutDir, { recursive: true });
-
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const saved = [];
+  const extraFiles = [];
 
   for (let i = 0; i < items.length; i++) {
+    if (signal?.aborted) throw new Error("Đã huỷ quá trình.");
     const item = items[i];
     onProgress?.(`Đang tải về kết quả ${i + 1}/${items.length}…`);
     const { mime, buffer } = await downloadBrowserMedia(cdp, item);
     const ext = extensionFromMime(mime, item.kind === "video" ? "mp4" : "png");
     const baseName = `${slugify(fileNamePrefix, item.kind)}-${stamp}-${i + 1}`;
-    const fileName = `${baseName}.${ext}`;
-    const absPath = path.join(absOutDir, fileName);
-    fs.writeFileSync(absPath, buffer);
+    const relPath = `${safeSubdir}/${baseName}.${ext}`;
 
-    const relPath = path.relative(projectFolder, absPath).replace(/\\/g, "/");
+    // host.write auto-tracks written primary media in the job's output files
+    await host.write(relPath, buffer);
+
     const entry = {
       kind: item.kind,
       path: relPath,
@@ -592,26 +624,34 @@ async function saveMediaItems({
     };
 
     if (item.kind === "video" && extractFrames) {
-      const extra = await maybeExtractVideoFrames(absPath, absOutDir, baseName, onProgress);
-      if (extra.gifPath) {
-        entry.gifPath = path.relative(projectFolder, extra.gifPath).replace(/\\/g, "/");
-      }
+      const extra = await maybeExtractVideoFrames({
+        host,
+        projectFolder,
+        relVideoPath: relPath,
+        safeSubdir,
+        baseName,
+        onProgress,
+      });
+      if (extra.gifPath) entry.gifPath = extra.gifPath;
       if (extra.framesDir) {
-        entry.framesDir = path.relative(projectFolder, extra.framesDir).replace(/\\/g, "/");
+        entry.framesDir = extra.framesDir;
         entry.frameCount = extra.frameCount;
       }
+      if (extra.extraFiles.length) extraFiles.push(...extra.extraFiles);
     }
 
     saved.push(entry);
   }
 
-  return saved;
+  return { saved, extraFiles };
 }
 
 export async function generateFlowAsset({
+  host,
   projectFolder,
   browserOptions,
   input,
+  ensureBrowserLaunched,
   signal,
   onProgress,
 }) {
@@ -624,24 +664,36 @@ export async function generateFlowAsset({
         : "image";
   const timeoutSec = Math.max(
     15,
-    Math.min(600, Number(input.timeoutSeconds || browserOptions.timeoutSeconds || (mode === "video" ? 300 : 180))),
+    Math.min(
+      600,
+      Number(input.timeoutSeconds ?? browserOptions.timeoutSeconds ?? (mode === "video" ? 300 : 180)),
+    ),
   );
   const autoLaunch = input.autoLaunch !== false;
 
-  if (autoLaunch) {
-    await ensureBrowserWithCdp({ ...browserOptions, onProgress });
+  const existingCdp = await getCdpVersion(browserOptions.cdpPort, { fetchFn: host.fetch });
+  if (!existingCdp) {
+    if (!autoLaunch || browserOptions.profileMode === "cdp-only") {
+      throw new Error(
+        `Chưa kết nối được cổng CDP ${browserOptions.cdpPort}. Hãy chạy "omg google-flow-assets launch" (hoặc mở Chrome/Edge với --remote-debugging-port=${browserOptions.cdpPort}) trước.`,
+      );
+    }
+    await ensureBrowserLaunched();
   }
 
   onProgress?.("Đang kết nối tới tab Google Flow…");
-  const { cdp } = await findOrOpenFlowTab(browserOptions.cdpPort, browserOptions.flowUrl);
+  const { cdp } = await findOrOpenFlowTab(browserOptions.cdpPort, browserOptions.flowUrl, {
+    fetchFn: host.fetch,
+    signal,
+  });
 
   try {
-    let state = await ensureInProjectWorkspace(cdp, onProgress);
+    let state = await ensureInProjectWorkspace(cdp, onProgress, signal);
 
     if (input.referenceImagePath) {
       const refAbs = resolveProjectFilePath(projectFolder, input.referenceImagePath);
       if (refAbs) {
-        await uploadReferenceImage(cdp, refAbs, input.referenceRole || "ingredient", onProgress);
+        await uploadReferenceImage(cdp, refAbs, input.referenceRole || "ingredient", onProgress, signal);
       }
     }
 
@@ -651,6 +703,7 @@ export async function generateFlowAsset({
       aspectRatio: input.aspectRatio,
       outputs: input.outputs,
       onProgress,
+      signal,
     });
 
     state = await inspectFlowPage(cdp);
@@ -663,26 +716,24 @@ export async function generateFlowAsset({
 
     onProgress?.("Đang nhập prompt vào Google Flow…");
     await cdp.clickPoint(state.promptBox.rect.x, state.promptBox.rect.y);
-    await sleep(150);
+    await sleep(150, signal);
 
     const mod = process.platform === "darwin" ? 4 : 2;
     await cdp.pressKey("a", { code: "KeyA", windowsVirtualKeyCode: 65, modifiers: mod });
-    await sleep(60);
+    await sleep(60, signal);
     await cdp.pressKey("Backspace", { code: "Backspace", windowsVirtualKeyCode: 8 });
-    await sleep(80);
+    await sleep(80, signal);
     await cdp.insertText(finalPrompt);
-    await sleep(300);
+    await sleep(300, signal);
 
-    // Dispatch input event to ensure reactive frameworks pick up text
     await cdp.evaluate(`(() => {
       const el = document.activeElement;
       if (el) el.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await sleep(250);
+    await sleep(250, signal);
 
     const afterInputState = await inspectFlowPage(cdp);
     if (!afterInputState.generateButton || afterInputState.generateButton.disabled) {
-      // Fallback: try pressing Enter
       onProgress?.("Đang gửi prompt bằng phím Enter…");
       await cdp.pressKey("Enter", { code: "Enter", windowsVirtualKeyCode: 13 });
     } else {
@@ -693,26 +744,23 @@ export async function generateFlowAsset({
       );
     }
 
-    onProgress?.(`Đang chờ Google Flow tạo ${mode === "video" ? "animation/video" : "hình ảnh"} (tối đa ${timeoutSec}s)…`);
+    onProgress?.(
+      `Đang chờ Google Flow tạo ${mode === "video" ? "animation/video" : "hình ảnh"} (tối đa ${timeoutSec}s)…`,
+    );
 
     const deadline = Date.now() + timeoutSec * 1000;
     let firstNewDetectedAt = 0;
     let newMedia = [];
 
     while (Date.now() < deadline) {
-      if (signal?.aborted) {
-        throw new Error("Đã huỷ quá trình tạo asset.");
-      }
-      await sleep(2000);
+      await sleep(2000, signal);
 
       const poll = await inspectFlowPage(cdp);
       if (poll.alerts.length > 0) {
         const fatal = poll.alerts.find((a) =>
           /limit|quota|policy|blocked|failed|unable|error|violat/i.test(a),
         );
-        if (fatal) {
-          throw new Error(`Google Flow báo lỗi: ${fatal}`);
-        }
+        if (fatal) throw new Error(`Google Flow báo lỗi: ${fatal}`);
       }
 
       const candidates = poll.media.filter((m) => {
@@ -725,8 +773,12 @@ export async function generateFlowAsset({
         if (!firstNewDetectedAt) firstNewDetectedAt = Date.now();
         newMedia = candidates;
         const expectedCount = Number(input.outputs || 1);
-        const allHiRes = mode === "video" || candidates.every((c) => c.width >= 512 || c.height >= 512);
-        if ((candidates.length >= expectedCount && allHiRes) || Date.now() - firstNewDetectedAt >= 4500) {
+        const allHiRes =
+          mode === "video" || candidates.every((c) => c.width >= 512 || c.height >= 512);
+        if (
+          (candidates.length >= expectedCount && allHiRes) ||
+          Date.now() - firstNewDetectedAt >= 4500
+        ) {
           break;
         }
       }
@@ -734,39 +786,40 @@ export async function generateFlowAsset({
 
     if (newMedia.length === 0) {
       throw new Error(
-        `Hết thời gian chờ (${timeoutSec}s) mà chưa thấy kết quả mới trên Google Flow. Bạn có thể kiểm tra cửa sổ trình duyệt và dùng lệnh "Lấy asset mới nhất từ Flow" sau khi ảnh/video hiện ra.`,
+        `Hết thời gian chờ (${timeoutSec}s) mà chưa thấy kết quả mới trên Google Flow. Bạn có thể kiểm tra cửa sổ trình duyệt và chạy "omg google-flow-assets capture-latest" sau khi ảnh/video hiện ra.`,
       );
     }
 
-    const saved = await saveMediaItems({
+    const { saved, extraFiles } = await saveMediaItems({
+      host,
       cdp,
       items: newMedia,
       projectFolder,
       outputFolder: input.outputFolder || browserOptions.outputFolder || "assets/flow",
       fileNamePrefix: input.fileNamePrefix || `${assetType}-${slugify(input.prompt)}`,
       extractFrames: Boolean(input.extractFrames),
+      signal,
       onProgress,
     });
 
-    return {
-      ok: true,
-      assetType,
-      mode,
-      finalPrompt,
-      saved,
-    };
+    return { ok: true, assetType, mode, finalPrompt, saved, extraFiles };
   } finally {
     cdp.close();
   }
 }
 
 export async function captureLatestFlowMedia({
+  host,
   projectFolder,
   browserOptions,
   input = {},
+  signal,
   onProgress,
 }) {
-  const { cdp } = await findOrOpenFlowTab(browserOptions.cdpPort, browserOptions.flowUrl);
+  const { cdp } = await findOrOpenFlowTab(browserOptions.cdpPort, browserOptions.flowUrl, {
+    fetchFn: host.fetch,
+    signal,
+  });
   try {
     const state = await inspectFlowPage(cdp);
     if (state.needsLogin) {
@@ -784,17 +837,19 @@ export async function captureLatestFlowMedia({
       throw new Error("Chưa tìm thấy ảnh hoặc video đã tạo nào trên tab Google Flow hiện tại.");
     }
 
-    const saved = await saveMediaItems({
+    const { saved, extraFiles } = await saveMediaItems({
+      host,
       cdp,
       items: filtered,
       projectFolder,
       outputFolder: input.outputFolder || browserOptions.outputFolder || "assets/flow",
       fileNamePrefix: input.fileNamePrefix || "flow-capture",
       extractFrames: Boolean(input.extractFrames),
+      signal,
       onProgress,
     });
 
-    return { ok: true, saved };
+    return { ok: true, saved, extraFiles };
   } finally {
     cdp.close();
   }
